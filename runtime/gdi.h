@@ -26,6 +26,11 @@ const uint32_t *gdi_system_palette(void);
 /* 字体 */
 int gdi_font_init(void);
 
+/* 叠加层文字：直接画到 0x00RRGGBB 的呈现缓冲上（cps 为 Unicode 码点），返回宽度 */
+int gdi_overlay_text(uint32_t *buf, int w, int h, int x, int y, const int *cps, int n, int em, uint32_t rgb);
+int gdi_overlay_width(const int *cps, int n, int em);
+int gdi_decode_big5(const uint8_t *s, int len, int *out, int maxn);   /* Big5 -> 码点，返回个数 */
+
 #ifdef __cplusplus
 }
 #endif

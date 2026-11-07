@@ -43,6 +43,15 @@ static Bind binds[] = {
 };
 #define NBINDS ((int)(sizeof binds / sizeof binds[0]))
 
+/* 扳机是轴，按过半当作按下 */
+typedef struct { SDL_GamepadAxis btn; const char *name; int vk; } TrigBind;
+static TrigBind trig_binds[] = {
+    { SDL_GAMEPAD_AXIS_LEFT_TRIGGER,  "ltrigger", 0x09 },   /* LT: Tab（按住加速） */
+    { SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, "rtrigger", 0 },
+};
+#define NTRIG ((int)(sizeof trig_binds / sizeof trig_binds[0]))
+static int trig_vk[4][NTRIG];   /* 按下时发出的键，0 = 没按 */
+
 #define MAX_PADS 4
 static SDL_Gamepad *pads[MAX_PADS];
 static int axis_dir[4];     /* 摇杆合成的方向键状态: 0左 1右 2上 3下 */
@@ -73,8 +82,9 @@ static void load_config(void) {
         /* 写出一份带注释的默认配置，方便用户修改 */
         fp = fopen(path, "w");
         if (fp) {
-            fprintf(fp, "; 手柄映射：按钮名=Win32虚拟键码(十六进制)。例如 0D=Enter 1B=Esc 20=空格 25..28=方向键；1000=切换全屏\n");
+            fprintf(fp, "; 手柄映射：按钮名=Win32虚拟键码(十六进制)。例如 0D=Enter 1B=Esc 20=空格 25..28=方向键 09=Tab(按住加速)；1000=切换全屏\n");
             for (int i = 0; i < NBINDS; i++) fprintf(fp, "%s=%02X\n", binds[i].name, binds[i].vk);
+            for (int i = 0; i < NTRIG; i++) fprintf(fp, "%s=%02X\n", trig_binds[i].name, trig_binds[i].vk);
             fclose(fp);
         }
         return;
@@ -86,6 +96,7 @@ static void load_config(void) {
         if (!eq) continue;
         *eq = 0;
         for (int i = 0; i < NBINDS; i++) if (!strcmp(binds[i].name, line)) binds[i].vk = (int)strtol(eq + 1, NULL, 16);
+        for (int i = 0; i < NTRIG; i++) if (!strcmp(trig_binds[i].name, line)) trig_binds[i].vk = (int)strtol(eq + 1, NULL, 16);
     }
     fclose(fp);
 }
@@ -107,6 +118,7 @@ static void release_pad(int s) {
         if (btn_down[s][i]) { if (btn_vk[s][i] != ACT_FULLSCREEN) press(btn_vk[s][i], 0); btn_down[s][i] = 0; }
     }
     for (int d = 0; d < 4; d++) { if (hat_dir[s][d]) { press(dir_vk[d], 0); hat_dir[s][d] = 0; } }
+    for (int i = 0; i < NTRIG; i++) if (trig_vk[s][i]) { press(trig_vk[s][i], 0); trig_vk[s][i] = 0; }
     lx[s] = ly[s] = 0;
 }
 
@@ -181,6 +193,17 @@ void gp_update(void) {
         uint8_t now[4] = { (h & SDL_HAT_LEFT) != 0, (h & SDL_HAT_RIGHT) != 0, (h & SDL_HAT_UP) != 0, (h & SDL_HAT_DOWN) != 0 };
         for (int d = 0; d < 4; d++) {
             if (now[d] != hat_dir[s][d]) { hat_dir[s][d] = now[d]; press(dir_vk[d], now[d]); }
+        }
+    }
+
+    /* 扳机：滞回，按下阈值 0.5，释放阈值 0.3 */
+    for (int s = 0; s < MAX_PADS; s++) {
+        if (!pads[s]) continue;
+        for (int i = 0; i < NTRIG; i++) {
+            int v = SDL_GetGamepadAxis(pads[s], trig_binds[i].btn);
+            int d = v > (trig_vk[s][i] ? 9830 : 16384);
+            if (d && !trig_vk[s][i] && trig_binds[i].vk > 0 && trig_binds[i].vk < 256) { trig_vk[s][i] = trig_binds[i].vk; press(trig_vk[s][i], 1); }
+            else if (!d && trig_vk[s][i]) { press(trig_vk[s][i], 0); trig_vk[s][i] = 0; }
         }
     }
 

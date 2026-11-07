@@ -70,7 +70,22 @@ API_FN(GetVersion) { HOST_RET(0x0A280105u, 0); }
 API_FN(GetLastError) { HOST_RET(g_last_error, 0); }
 API_FN(GetCurrentProcess) { HOST_RET(0xFFFFFFFFu, 0); }
 API_FN(GetCurrentThreadId) { HOST_RET(1, 0); }
-API_FN(GetTickCount) { HOST_RET((uint32_t)plat_ticks_ms(), 0); }
+/* 加速：按住加速键时游戏看到的时间走 3 倍快。原版只用 GetTickCount 计时，主循环(0x40DBD4)每画一帧
+ * 按距上次过了几个 16ms 推进几步逻辑（最多 3 步），所以时间加快就是整体加速，画面、动画、战斗一起快 */
+#define FAST_MUL 3
+static uint64_t clk_real, clk_virt;   /* 上次换倍率时的真实时间、游戏时间 */
+static int clk_mul = 1;
+
+void host_set_fast(int on) {
+    int m = on ? FAST_MUL : 1;
+    if (m == clk_mul) return;
+    uint64_t now = plat_ticks_ms();
+    clk_virt += (now - clk_real) * (uint64_t)clk_mul;
+    clk_real = now;
+    clk_mul = m;
+}
+
+API_FN(GetTickCount) { HOST_RET((uint32_t)(clk_virt + (plat_ticks_ms() - clk_real) * (uint64_t)clk_mul), 0); }
 API_FN(Sleep) { plat_sleep_ms(ARG(0)); HOST_RET(0, 1); }
 API_FN(GetACP) { HOST_RET(950, 0); }
 API_FN(GetOEMCP) { HOST_RET(950, 0); }

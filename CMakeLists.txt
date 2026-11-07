@@ -108,6 +108,12 @@ else()
 endif()
 if(WIN32)
   target_compile_definitions(flyingsb PRIVATE _CRT_SECURE_NO_WARNINGS)
+  # --profile 采样分析：走栈和符号化用 dbghelp；运行时/平台层带调试信息，热点能显示函数名（生成代码按来宾地址显示，不需要）
+  target_link_libraries(flyingsb PRIVATE dbghelp winmm)
+  if(NOT MSVC)
+    set_source_files_properties(${RUNTIME_SOURCES} ${PLATFORM_SOURCES} PROPERTIES COMPILE_OPTIONS "-g")
+    target_link_options(flyingsb PRIVATE -g)
+  endif()
   # exe 图标：重编译步骤从原版 exe 的资源里提取到 GEN_DIR
   if(EXISTS "${GEN_DIR}/flyingsb.rc")
     enable_language(RC)

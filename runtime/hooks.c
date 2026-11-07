@@ -107,30 +107,39 @@ void hook_menu_confirm(void) {
 #define TITLE_Y   0x1E              /* 标题中心（沿用原页标题的高度和字体） */
 #define ROW_Y     0x52              /* 选项行中心 */
 #define ROW_STEP  0x1C              /* 行距 */
-#define NOTE_Y    (ROW_Y + ROW_STEP + 0x28)   /* 提示行中心 */
+#define ROWS      4                 /* 畫面比例、隨機遇敵、寶物雷達、戰鬥時序 */
+#define NOTE_Y    (ROW_Y + (ROWS - 1) * ROW_STEP + 0x28)   /* 提示行中心 */
 #define PANEL_H   (NOTE_Y + 0x0B + 0x12)
-#define ROWS      2
-#define POS_TABLE 0x7B95A0u         /* 系統環境页的光标位置表（每项 16 字节：x1 y1 x2 y2），我们临时借用第 0 项 */
+#define POS_TABLE 0x7B95A0u         /* 系統環境页的光标位置表（每项 16 字节：x1 y1 x2 y2），我们临时借用前 ROWS 项 */
 
 static uint32_t table_addr;         /* 我们的文字表（来宾内存） */
-static uint32_t val_buf;            /* 第 1 行右侧"当前值"的文字缓冲（来宾内存），切换时改写 */
-static uint32_t val_buf2;           /* 第 2 行的 */
+static uint32_t val_buf[ROWS];      /* 每行右侧"当前值"的文字缓冲（来宾内存），切换时改写 */
 static uint8_t saved_pos[16 * ROWS];   /* 被借用的光标位置表前几项的原值 */
 static int cur_ratio;               /* 0 = 4:3  1 = 16:9 */
 static int cur_row;                 /* 光标所在行 */
-static int enc_loaded, enc_on = 1;  /* 随机遇敌开关，存在 FlyingSB.INI 的 [ENVIRONMENT] random_encounter */
 
-static int encounter_on(void) {
-    if (!enc_loaded) {
+/* 第 2 行起的开/关项，存在 FlyingSB.INI 的 [ENVIRONMENT] 里 */
+typedef struct { const char *key, *log; int on, loaded; } Toggle;
+static Toggle toggles[ROWS - 1] = {
+    {"random_encounter", "随机遇敌", 1},
+    {"treasure_radar", "宝物雷达", 1},
+    {"battle_order", "战斗时序", 1},
+};
+
+static int toggle_on(int i) {
+    Toggle *t = &toggles[i];
+    if (!t->loaded) {
         char v[16];
-        enc_loaded = 1;
-        if (host_ini_get("ENVIRONMENT", "random_encounter", v, sizeof v)) enc_on = atoi(v) != 0;
+        t->loaded = 1;
+        if (host_ini_get("ENVIRONMENT", t->key, v, sizeof v)) t->on = atoi(v) != 0;
     }
-    return enc_on;
+    return t->on;
 }
 
 /* 随机遇敌判定函数(0x49CEA2)的函数体入口：关闭时直接跳到"未遇敌"的出口(返回 0) */
-int hook_encounter(void) { return !encounter_on(); }
+int hook_encounter(void) { return !toggle_on(0); }
+int hook_radar_on(void) { return toggle_on(1); }
+int hook_order_on(void) { return toggle_on(2); }
 
 /* 文字表项(0x18 字节)：x, y, 字体号, 颜色A, 颜色B, 文字；x 是左边起点，y 是行中心，相对面板左上角 */
 static void put_entry(uint32_t e, int x, int y, int font, uint32_t ca, uint32_t cb, uint32_t text) {
@@ -138,35 +147,50 @@ static void put_entry(uint32_t e, int x, int y, int font, uint32_t ca, uint32_t 
     wr(e + 12, ca); wr(e + 16, cb); wr(e + 20, text);
 }
 
-/* 右侧的值："4:3" / "16:9"（西文半角每字 8 像素宽）。右对齐到 PANEL_W - MARGIN，保证整个文字都在光标框里 */
+/* 文字表：0 号是标题，第 r 行的标签和值是 1+2r、2+2r 号，之后是提示行和结束标记 */
+#define ENTRY(i) (table_addr + 0x18u * (uint32_t)(i))
+
+/* 右侧的值：第 1 行 "4:3" / "16:9"（西文半角每字 8 像素宽），其余行 開 / 關（全角 16 像素）。
+ * 右对齐到 PANEL_W - MARGIN，保证整个文字都在光标框里 */
 static void set_value_text(void) {
     static const uint8_t on[] = { 0xB6, 0x7D, 0 }, off[] = { 0xC3, 0xF6, 0 };   /* 開 / 關 */
     const char *s = cur_ratio ? "16:9" : "4:3";
     size_t n = strlen(s);
-    memcpy(g_mem + val_buf, s, n + 1);
-    wr(table_addr + 0x30 + 0, (uint32_t)(PANEL_W - MARGIN - 8 * (int)n));
-    memcpy(g_mem + val_buf2, enc_on ? on : off, 3);
-    wr(table_addr + 0x60 + 0, (uint32_t)(PANEL_W - MARGIN - 16));   /* 全角字 16 像素宽 */
+    memcpy(g_mem + val_buf[0], s, n + 1);
+    wr(ENTRY(2), (uint32_t)(PANEL_W - MARGIN - 8 * (int)n));
+    for (int r = 1; r < ROWS; r++) {
+        memcpy(g_mem + val_buf[r], toggle_on(r - 1) ? on : off, 3);
+        wr(ENTRY(2 + 2 * r), (uint32_t)(PANEL_W - MARGIN - 16));
+    }
 }
 
 static void build_table(void) {
     /* Big5 文字 */
     static const uint8_t title[] = { 0xB9, 0x43, 0xC0, 0xB8, 0xB3, 0x5D, 0xA9, 0x77 };                                   /* 遊戲設定 */
-    static const uint8_t label[] = { 0xB5, 0x65, 0xAD, 0xB1, 0xA4, 0xF1, 0xA8, 0xD2 };                                   /* 畫面比例 */
-    static const uint8_t label2[] = { 0xC0, 0x48, 0xBE, 0xF7, 0xB9, 0x4A, 0xBC, 0xC4 };                                 /* 隨機遇敵 */
+    static const uint8_t labels[ROWS][8] = {
+        { 0xB5, 0x65, 0xAD, 0xB1, 0xA4, 0xF1, 0xA8, 0xD2 },   /* 畫面比例 */
+        { 0xC0, 0x48, 0xBE, 0xF7, 0xB9, 0x4A, 0xBC, 0xC4 },   /* 隨機遇敵 */
+        { 0xC4, 0x5F, 0xAA, 0xAB, 0xB9, 0x70, 0xB9, 0x46 },   /* 寶物雷達 */
+        { 0xBE, 0xD4, 0xB0, 0xAB, 0xAE, 0xC9, 0xA7, 0xC7 },   /* 戰鬥時序 */
+    };
     static const uint8_t note[]  = { 0xA1, 0x5D, 0xB5, 0x65, 0xAD, 0xB1, 0xA4, 0xF1, 0xA8, 0xD2, 0xBB, 0xDD, 0xAD, 0xAB, 0xB1, 0xD2, 0xA5, 0xCD, 0xAE, 0xC4, 0xA1, 0x5E };   /* （畫面比例需重啟生效） */
-    if (!table_addr) { table_addr = gm_calloc(0x18 * 7); val_buf = gm_calloc(24); val_buf2 = gm_calloc(8); }
-    encounter_on();
+    static uint32_t label_str[ROWS], title_str, note_str;
+    if (!table_addr) {
+        table_addr = gm_calloc(0x18 * (3 + 2 * ROWS));
+        for (int r = 0; r < ROWS; r++) { val_buf[r] = gm_calloc(24); label_str[r] = gstr(labels[r], sizeof labels[r]); }
+        title_str = gstr(title, sizeof title);
+        note_str = gstr(note, sizeof note);
+    }
     uint32_t na = rd(0x53C734u), nb = rd(0x53C738u);       /* 原页标题、标签、值用的都是这一对颜色 */
     /* 标题 4 个字、每字约 37 像素，水平居中 */
-    put_entry(table_addr + 0x00, (PANEL_W - 4 * 37) / 2, TITLE_Y, 0x0E, na, nb, gstr(title, sizeof title));
-    put_entry(table_addr + 0x18, MARGIN, ROW_Y, 4, na, nb, gstr(label, sizeof label));
-    put_entry(table_addr + 0x30, 0, ROW_Y, 4, na, nb, val_buf);                         /* x 在 set_value_text 里按值的宽度定 */
-    put_entry(table_addr + 0x48, MARGIN, ROW_Y + ROW_STEP, 4, na, nb, gstr(label2, sizeof label2));
-    put_entry(table_addr + 0x60, 0, ROW_Y + ROW_STEP, 4, na, nb, val_buf2);
+    put_entry(ENTRY(0), (PANEL_W - 4 * 37) / 2, TITLE_Y, 0x0E, na, nb, title_str);
+    for (int r = 0; r < ROWS; r++) {
+        put_entry(ENTRY(1 + 2 * r), MARGIN, ROW_Y + r * ROW_STEP, 4, na, nb, label_str[r]);
+        put_entry(ENTRY(2 + 2 * r), 0, ROW_Y + r * ROW_STEP, 4, na, nb, val_buf[r]);   /* x 在 set_value_text 里按值的宽度定 */
+    }
     /* 提示：22 字节 = 11 个全角字，每字 16 像素，居中 */
-    put_entry(table_addr + 0x78, (PANEL_W - 11 * 16) / 2, NOTE_Y, 4, na, nb, gstr(note, sizeof note));
-    wr(table_addr + 0x90, 0xFFFFFFFFu);   /* 结束标记 */
+    put_entry(ENTRY(1 + 2 * ROWS), (PANEL_W - 11 * 16) / 2, NOTE_Y, 4, na, nb, note_str);
+    wr(ENTRY(2 + 2 * ROWS), 0xFFFFFFFFu);   /* 结束标记 */
     set_value_text();
 }
 
@@ -239,16 +263,17 @@ static void gameset_input(uint32_t page) {
     else if (key == 0x27 || key == 0x66) want = 1;                           /* 右 */
     if (want < 0) return;
     /* 和原页的"基本移動模式"一样：改完立即生效（立即保存），换右边的值文字，整页重画 */
-    if (cur_row == 0 && want != cur_ratio) {
+    if (cur_row == 0) {
+        if (want == cur_ratio) return;
         cur_ratio = want;
         host_ini_set("VideoOption", "ScreenRatio", cur_ratio ? "16:9" : "4:3");
         host_log("画面比例已保存: %s（重启后生效）", cur_ratio ? "16:9" : "4:3");
-    } else if (cur_row == 1 && want != enc_on) {
-        enc_on = want;
-        host_ini_set("ENVIRONMENT", "random_encounter", enc_on ? "1" : "0");
-        host_log("随机遇敌: %s", enc_on ? "开" : "关");
     } else {
-        return;
+        Toggle *t = &toggles[cur_row - 1];
+        if (want == toggle_on(cur_row - 1)) return;
+        t->on = want;
+        host_ini_set("ENVIRONMENT", t->key, want ? "1" : "0");
+        host_log("%s: %s", t->log, want ? "开" : "关");
     }
     set_value_text();
     sfx(0x142);

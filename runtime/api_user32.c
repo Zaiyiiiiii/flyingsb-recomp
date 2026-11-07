@@ -111,6 +111,7 @@ static uint32_t vk_scan_lparam(int vk) {
 }
 
 void ev_key(int vk, int down) {
+    if (vk == 0x09) { host_set_fast(down); return; }   /* Tab：按住加速（原版不用 Tab），不交给游戏 */
     int wasdown = keystate[vk & 255];
     keystate[vk & 255] = down ? 0x80 : 0;
     if (down && !wasdown) keytoggle[vk & 255] ^= 1;
@@ -131,6 +132,7 @@ void ev_mouse_button(int b, int down, int x, int y) {
 }
 void ev_mouse_wheel(int delta) { if (main_hwnd) post(main_hwnd, WM_MOUSEWHEEL, (uint32_t)(delta << 16), (uint32_t)((cur_y & 0xFFFF) << 16 | (cur_x & 0xFFFF))); }
 void ev_release_keys(void) {
+    host_set_fast(0);
     for (int vk = 1; vk < 256; vk++) if (keystate[vk]) ev_key(vk, 0);
 }
 

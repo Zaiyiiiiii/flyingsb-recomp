@@ -396,6 +396,39 @@ static void draw_glyphs(DC *d, int x, int baseline, const int *cps, int n, int e
     }
 }
 
+/* 叠加层（overlay.c）用：不经过来宾的 DC，直接画到呈现缓冲（0x00RRGGBB）上，抗锯齿混合。返回画出的宽度 */
+int gdi_overlay_text(uint32_t *buf, int w, int h, int x, int y, const int *cps, int n, int em, uint32_t rgb) {
+    gdi_font_init();
+    if (!font_ok) return 0;
+    face_set_size(0, em);
+    int baseline = y + (int)((faces[0].face->size->metrics.ascender + 63) >> 6);
+    int x0 = x;
+    uint32_t fr = (rgb >> 16) & 255, fg = (rgb >> 8) & 255, fb = rgb & 255;
+    for (int i = 0; i < n; i++) {
+        int cp = cps[i];
+        if (cp > 32) {
+            Glyph *g = glyph_get(cp, em, 1);
+            for (int yy = 0; g->bmp && yy < g->h; yy++) {
+                int py = baseline + g->yo + yy;
+                if (py < 0 || py >= h) continue;
+                for (int xx = 0; xx < g->w; xx++) {
+                    int px = x + g->xo + xx, cov = g->bmp[yy * g->w + xx];
+                    if (!cov || px < 0 || px >= w) continue;
+                    uint32_t *d = &buf[(size_t)py * (size_t)w + (size_t)px], o = *d;
+                    uint32_t r = (((o >> 16) & 255) * (255u - cov) + fr * cov) / 255;
+                    uint32_t gg = (((o >> 8) & 255) * (255u - cov) + fg * cov) / 255;
+                    uint32_t b = ((o & 255) * (255u - cov) + fb * cov) / 255;
+                    *d = r << 16 | gg << 8 | b;
+                }
+            }
+        }
+        x += char_advance(cp, em);
+    }
+    return x - x0;
+}
+int gdi_overlay_width(const int *cps, int n, int em) { return text_width(cps, n, em); }
+int gdi_decode_big5(const uint8_t *s, int len, int *out, int maxn) { return decode_text(s, len, out, maxn); }
+
 static void fill_rect_bg(DC *d, int l, int t, int r, int b) {
     if (d->bkmode != 2) return;
     uint32_t px = target_pixel_from_colorref(&d->t, d->bkcolor);

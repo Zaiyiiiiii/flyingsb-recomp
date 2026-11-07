@@ -79,6 +79,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | Esc / Z | 取消 |
 | Space | 空格键功能 |
 | C / D | 切换队伍 |
+| Tab（按住） | 加速（3 倍） |
 | F11 / Alt+Enter | 全屏 |
 
 **手柄**
@@ -91,9 +92,10 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 | X | Space |
 | Y | M |
 | LB / RB | C / D |
+| LT（按住） | 加速（3 倍） |
 | R3 | 全屏 |
 
-原生版可在存档目录用 `gamepad.ini` 改映射。网页版里浏览器不把手柄按键当作用户操作，R3 可能进不了全屏，请用页面上的“全屏”按钮或 F11。
+原生版可在存档目录用 `gamepad.ini` 改映射；把某个按钮设成 `09`（Tab）就是按住加速。网页版里浏览器不把手柄按键当作用户操作，R3 可能进不了全屏，请用页面上的“全屏”按钮或 F11。
 
 **Android 虚拟按键**（没有手柄时显示，接入手柄后隐藏）
 

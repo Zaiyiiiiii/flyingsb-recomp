@@ -19,6 +19,13 @@ extern int g_trace_api;      /* 打印每次 API 调用 */
 extern int g_res_w, g_res_h;   /* --resolution 覆盖游戏读到的屏幕宽高，0 表示不覆盖 */
 extern int g_skip_video;     /* 开发辅助：AVI 打开一律失败，跳过片头视频 */
 extern int g_video_playing;  /* 当前打开着的 AVI 文件数；>0 时手柄的常用按钮都当作 Esc 以跳过视频 */
+void profiler_start(void);   /* --profile：采样热点写到存档目录的 profile.txt */
+void host_set_fast(int on);  /* 按住加速键：游戏时间（GetTickCount）走 3 倍快 */
+
+/* ---- 画面叠加信息（overlay.c；开关在 hooks.c 的"遊戲設定"里） ---- */
+void overlay_draw(uint32_t *buf, int w, int h);   /* 呈现前画到 0x00RRGGBB 缓冲上 */
+int hook_radar_on(void);
+int hook_order_on(void);
 
 /* ---- 来宾内存 ---- */
 int gm_init(void);                                   /* 保留地址空间并映射低端区域 */

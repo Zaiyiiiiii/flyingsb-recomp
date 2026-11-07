@@ -23,19 +23,21 @@ static void usage(void) {
         "  --save <目录>    存档/配置目录（默认用户数据目录）\n"
         "  --trace-api      打印来宾 API 调用\n"
         "  --skip-video     跳过 AVI 视频（开发调试用）\n"
-        "  --cheat         以 /e2wantedcheatcode 启动（启用原版秘籍输入）\n");
+        "  --cheat         以 /e2wantedcheatcode 启动（启用原版秘籍输入）\n"
+        "  --profile        采样分析热点，每 10 秒写到存档目录的 profile.txt（开发用，仅 Windows）\n");
 }
 
 int main(int argc, char **argv) {
     const char *game = getenv("FLYINGSB_GAME");
     const char *save = NULL;
-    int game_given = game != NULL;
+    int game_given = game != NULL, profile = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--game") && i + 1 < argc) { game = argv[++i]; game_given = 1; }
         else if (!strcmp(argv[i], "--save") && i + 1 < argc) save = argv[++i];
         else if (!strcmp(argv[i], "--trace-api")) g_trace_api = 1;
         else if (!strcmp(argv[i], "--skip-video")) g_skip_video = 1;
         else if (!strcmp(argv[i], "--cheat")) g_cmdline_extra = "/e2wantedcheatcode";
+        else if (!strcmp(argv[i], "--profile")) profile = 1;
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
         else { fprintf(stderr, "未知参数: %s\n", argv[i]); usage(); return 2; }
     }
@@ -99,6 +101,7 @@ int main(int argc, char **argv) {
     api_register_misc();
 
     if (!loader_load(exe)) host_fatal("加载原版可执行文件失败: %s", exe);
+    if (profile) profiler_start();
     loader_run();
     return 0;
 }

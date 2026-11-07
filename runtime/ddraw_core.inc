@@ -236,6 +236,7 @@ void ddraw_present(void) {
             }
         }
     }
+    overlay_draw(present_buf, p->w, p->h);
     ensure_window();
     {   /* 开发辅助：FLYINGSB_DUMP=目录 时把部分帧存成 PPM，便于无人值守验证画面 */
         static const char *dump_dir; static int dump_init, frame_no, dumped;
