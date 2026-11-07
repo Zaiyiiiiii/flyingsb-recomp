@@ -107,7 +107,11 @@ void hook_menu_confirm(void) {
 #define TITLE_Y   0x1E              /* 标题中心（沿用原页标题的高度和字体） */
 #define ROW_Y     0x52              /* 选项行中心 */
 #define ROW_STEP  0x1C              /* 行距 */
-#define ROWS      4                 /* 畫面比例、隨機遇敵、寶物雷達、戰鬥時序 */
+#define ROWS      5                 /* 畫面比例、隨機遇敵、寶物雷達、戰鬥時序、加錢 */
+#define NTOGGLE   3                 /* 第 2..4 行是开/关项 */
+#define ROW_MONEY 4
+#define MONEY     0x867E7Cu         /* 持有金钱 */
+#define MONEY_MAX 99999999u         /* 原版显示和累加的上限 */
 #define NOTE_Y    (ROW_Y + (ROWS - 1) * ROW_STEP + 0x28)   /* 提示行中心 */
 #define PANEL_H   (NOTE_Y + 0x0B + 0x12)
 #define POS_TABLE 0x7B95A0u         /* 系統環境页的光标位置表（每项 16 字节：x1 y1 x2 y2），我们临时借用前 ROWS 项 */
@@ -117,10 +121,11 @@ static uint32_t val_buf[ROWS];      /* 每行右侧"当前值"的文字缓冲（
 static uint8_t saved_pos[16 * ROWS];   /* 被借用的光标位置表前几项的原值 */
 static int cur_ratio;               /* 0 = 4:3  1 = 16:9 */
 static int cur_row;                 /* 光标所在行 */
+static uint32_t money_step = 100;   /* "加錢"一次加多少：100 ~ 10000000，左右键按十倍调整 */
 
 /* 第 2 行起的开/关项，存在 FlyingSB.INI 的 [ENVIRONMENT] 里 */
 typedef struct { const char *key, *log; int on, loaded; } Toggle;
-static Toggle toggles[ROWS - 1] = {
+static Toggle toggles[NTOGGLE] = {
     {"random_encounter", "随机遇敌", 1},
     {"treasure_radar", "宝物雷达", 1},
     {"battle_order", "战斗时序", 1},
@@ -150,18 +155,21 @@ static void put_entry(uint32_t e, int x, int y, int font, uint32_t ca, uint32_t 
 /* 文字表：0 号是标题，第 r 行的标签和值是 1+2r、2+2r 号，之后是提示行和结束标记 */
 #define ENTRY(i) (table_addr + 0x18u * (uint32_t)(i))
 
-/* 右侧的值：第 1 行 "4:3" / "16:9"（西文半角每字 8 像素宽），其余行 開 / 關（全角 16 像素）。
+/* 右侧的值：第 1 行 "4:3" / "16:9"、末行 "1000 G"（西文半角每字 8 像素宽），中间几行 開 / 關（全角 16 像素）。
  * 右对齐到 PANEL_W - MARGIN，保证整个文字都在光标框里 */
-static void set_value_text(void) {
-    static const uint8_t on[] = { 0xB6, 0x7D, 0 }, off[] = { 0xC3, 0xF6, 0 };   /* 開 / 關 */
-    const char *s = cur_ratio ? "16:9" : "4:3";
+static void set_text(int row, const char *s, int char_w) {
     size_t n = strlen(s);
-    memcpy(g_mem + val_buf[0], s, n + 1);
-    wr(ENTRY(2), (uint32_t)(PANEL_W - MARGIN - 8 * (int)n));
-    for (int r = 1; r < ROWS; r++) {
-        memcpy(g_mem + val_buf[r], toggle_on(r - 1) ? on : off, 3);
-        wr(ENTRY(2 + 2 * r), (uint32_t)(PANEL_W - MARGIN - 16));
-    }
+    memcpy(g_mem + val_buf[row], s, n + 1);
+    wr(ENTRY(2 + 2 * row), (uint32_t)(PANEL_W - MARGIN - char_w * (int)(n / (char_w == 16 ? 2 : 1))));
+}
+
+static void set_value_text(void) {
+    static const char on[] = { (char)0xB6, 0x7D, 0 }, off[] = { (char)0xC3, (char)0xF6, 0 };   /* 開 / 關 */
+    set_text(0, cur_ratio ? "16:9" : "4:3", 8);
+    for (int i = 0; i < NTOGGLE; i++) set_text(1 + i, toggle_on(i) ? on : off, 16);
+    char m[24];
+    snprintf(m, sizeof m, "%u G", money_step);
+    set_text(ROW_MONEY, m, 8);
 }
 
 static void build_table(void) {
@@ -172,6 +180,7 @@ static void build_table(void) {
         { 0xC0, 0x48, 0xBE, 0xF7, 0xB9, 0x4A, 0xBC, 0xC4 },   /* 隨機遇敵 */
         { 0xC4, 0x5F, 0xAA, 0xAB, 0xB9, 0x70, 0xB9, 0x46 },   /* 寶物雷達 */
         { 0xBE, 0xD4, 0xB0, 0xAB, 0xAE, 0xC9, 0xA7, 0xC7 },   /* 戰鬥時序 */
+        { 0xA5, 0x5B, 0xBF, 0xFA },                           /* 加錢 */
     };
     static const uint8_t note[]  = { 0xA1, 0x5D, 0xB5, 0x65, 0xAD, 0xB1, 0xA4, 0xF1, 0xA8, 0xD2, 0xBB, 0xDD, 0xAD, 0xAB, 0xB1, 0xD2, 0xA5, 0xCD, 0xAE, 0xC4, 0xA1, 0x5E };   /* （畫面比例需重啟生效） */
     static uint32_t label_str[ROWS], title_str, note_str;
@@ -243,6 +252,14 @@ static void gameset_input(uint32_t page) {
     uint32_t msg = rd(0x742CBCu), key = rd(0x742328u), lp = rd(0x742300u);
     if (msg != 0x100) return;
     int rep = (lp & 0x40000000u) != 0;      /* 按住不放产生的重复键：只有方向键接受 */
+    if (!rep && cur_row == ROW_MONEY && (key == 0x58 || key == 0x0D)) {      /* "加錢"行按确认：加钱，不关页面 */
+        uint32_t have = rd(MONEY);
+        uint32_t now = have + money_step > MONEY_MAX ? MONEY_MAX : have + money_step;
+        wr(MONEY, now);
+        host_log("加钱: %u + %u -> %u", have, money_step, now);
+        sfx(0x142);
+        return;
+    }
     if (!rep && (key == 0x5A || key == 0x1B || key == 0x58 || key == 0x0D || key == 0x61)) {   /* 取消 / 确认：和原页一样都是关闭 */
         sfx(0x143);
         wr(page + 0x20, 100);                                                 /* 关闭动画（原版处理），收尾回到主菜单 */
@@ -263,7 +280,11 @@ static void gameset_input(uint32_t page) {
     else if (key == 0x27 || key == 0x66) want = 1;                           /* 右 */
     if (want < 0) return;
     /* 和原页的"基本移動模式"一样：改完立即生效（立即保存），换右边的值文字，整页重画 */
-    if (cur_row == 0) {
+    if (cur_row == ROW_MONEY) {
+        uint32_t s = want ? money_step * 10 : money_step / 10;
+        if (s < 100 || s > 10000000) return;
+        money_step = s;
+    } else if (cur_row == 0) {
         if (want == cur_ratio) return;
         cur_ratio = want;
         host_ini_set("VideoOption", "ScreenRatio", cur_ratio ? "16:9" : "4:3");
