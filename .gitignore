@@ -3,6 +3,9 @@ game/
 build/
 server/target/
 
+# 重编译器运行时生成的 Python 缓存
+__pycache__/
+
 # Android 工程的本机配置与构建产物
 android/local.properties
 android/.gradle/
